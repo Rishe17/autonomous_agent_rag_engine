@@ -6,7 +6,7 @@ This engine automates complex data and research workflows through autonomous pla
 
 ---
 
-## 🏗️ System Architecture
+##  System Architecture
 
 ```mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
 
 ---
 
-## ⚡ Core Innovations
+##  Core Innovations
 
 1. **Stateful Graph Architecture with LangGraph:**
    * Unlike rigid, sequential linear chains (which fail catastrophically if a step errors), the engine uses a **cyclic StateGraph** that dynamically routes execution based on intermediate runtime observations.
@@ -47,7 +47,7 @@ flowchart TD
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
 ```
 autonomous_agent_rag_engine/
@@ -69,7 +69,7 @@ autonomous_agent_rag_engine/
 
 ---
 
-## 🚀 Quickstart
+##  Quickstart
 
 ### 1. Run the Standalone Verification Demo
 Run the end-to-end multi-agent demonstration (includes vector indexing, SQL querying, and a live self-correction recovery cycle):
@@ -85,7 +85,7 @@ Interactive Swagger documentation will be live at: `http://localhost:8000/docs`
 
 ---
 
-## 📡 API Endpoints
+##  API Endpoints
 
 * `GET /health`: Health status and framework dependencies.
 * `POST /api/v1/query`: Executes the multi-agent graph and returns full execution traces, latency, and verified answer.
