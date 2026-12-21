@@ -6,6 +6,8 @@ A cyclic multi-agent orchestration and RAG service built with **FastAPI**, **Lan
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
+- **Architecture & API Docs (GitHub Pages):** https://rishe17.github.io/autonomous_agent_rag_engine/
+
 ---
 
 ## Problem & Approach

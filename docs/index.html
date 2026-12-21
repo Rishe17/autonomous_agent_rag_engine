@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Autonomous Agent &amp; Self-Correcting RAG Engine — Docs</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #080c12; --panel: #0e141e; --card: #131b28; --border: #1f2b3d;
+      --text: #e6edf5; --muted: #93a3b8; --accent: #10b981; --cyan: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.55; padding: 28px 20px 64px;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 24px; }
+    h1 { font-size: 1.7rem; letter-spacing: -0.02em; }
+    h1 span { color: var(--accent); }
+    .sub { color: var(--muted); font-size: 0.95rem; margin-top: 4px; max-width: 720px; }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; }
+    a.btn { color: var(--text); text-decoration: none; border: 1px solid var(--border); background: var(--panel); padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; }
+    a.btn.primary { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: var(--accent); }
+    section.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 20px; }
+    h2 { font-size: 1.08rem; margin-bottom: 12px; }
+    .mermaid { background: var(--card); border-radius: 8px; padding: 14px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84em; color: var(--cyan); }
+    pre { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-x: auto; font-size: 0.83rem; color: #cbd5e1; }
+    footer { margin-top: 28px; color: var(--muted); font-size: 0.82rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    footer a { color: var(--cyan); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Autonomous Agent &amp; <span>Self-Correcting RAG</span></h1>
+        <p class="sub">Cyclic LangGraph orchestration, Qdrant hybrid retrieval reranking, tool dispatch (SQLite, Vector Search, Python Sandbox), and FastAPI SSE serving with offline fallbacks.</p>
+      </div>
+      <div class="links">
+        <a class="btn primary" href="https://github.com/Rishe17/autonomous_agent_rag_engine">GitHub Repository</a>
+        <a class="btn" href="https://rishe17.github.io/revealed-lab/">Revealed Lab</a>
+      </div>
+    </header>
+
+    <section class="panel">
+      <h2>Cyclic State Graph (<code>agents/workflow.py</code>)</h2>
+      <div class="mermaid">
+flowchart TD
+    User(["User Query"]) --> API["FastAPI (server/main.py)\nREST + SSE"]
+    API --> Planner["1. Planner Node\n(thought, tool, tool_input JSON)"]
+    subgraph Loop["Self-Correction Loop (max_reflection_retries = 3)"]
+        Planner --> Executor["2. Executor Node\n(TOOL_REGISTRY)"]
+        Executor --> SQL["SQLite Tool"]
+        Executor --> Qdrant["Qdrant + Hybrid Reranker\n(0.7 cosine + 0.3 overlap)"]
+        Executor --> Sandbox["Python Sandbox"]
+        SQL & Qdrant & Sandbox --> Evaluator["3. Evaluator Node\n(error / 0-row / LLM check)"]
+        Evaluator -- "Failed & retries < 3" --> Reflector["4. Reflector Node\n(keep critique, retry++)"]
+        Reflector --> Planner
+    end
+    Evaluator -- "Passed or max retries" --> Synth["5. Synthesizer Node\n(LLMClient)"]
+    Synth --> Out(["JSON / SSE Response"])
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Implementation Details</h2>
+      <table>
+        <thead>
+          <tr><th>Component</th><th>File</th><th>Verified Behavior</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>State Graph</td><td><code>agents/workflow.py</code></td><td>5-node cyclic graph using LangGraph <code>StateGraph</code> with a lightweight <code>FallbackStateGraph</code> runtime if <code>langgraph</code> is absent.</td></tr>
+          <tr><td>Hybrid Reranker</td><td><code>rag/vector_store.py</code></td><td>Qdrant (<code>:memory:</code> or URL) + <code>all-MiniLM-L6-v2</code> (384-d). Reranks hits using <code>0.7 * cosine_score + 0.3 * token_overlap</code>.</td></tr>
+          <tr><td>LLM Client</td><td><code>llm/client.py</code></td><td>OpenAI-compatible / vLLM HTTP &amp; streaming client configured via <code>LLM_BASE_URL</code>, <code>LLM_API_KEY</code>, <code>LLM_MODEL_NAME</code>; falls back deterministically when offline.</td></tr>
+          <tr><td>Tool Registry</td><td><code>tools/tool_registry.py</code></td><td>Dispatches <code>sql_query</code> (SQLite), <code>search_knowledge</code> (vector store), and <code>python_sandbox</code>.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>REST &amp; SSE API Contract (<code>server/main.py</code>)</h2>
+      <table>
+        <thead>
+          <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>GET</code></td><td><code>/health</code></td><td>Returns service status and configured frameworks.</td></tr>
+          <tr><td><code>POST</code></td><td><code>/api/v1/query</code></td><td>Runs the full state graph; returns <code>final_answer</code>, <code>retry_count</code>, <code>execution_time_ms</code>, and <code>execution_trace</code>.</td></tr>
+          <tr><td><code>POST</code></td><td><code>/api/v1/query/stream</code></td><td>Emits execution trace events followed by synthesized answer words over SSE.</td></tr>
+          <tr><td><code>POST</code></td><td><code>/api/v1/documents/ingest</code></td><td>Embeds and upserts document chunks into Qdrant / in-memory store.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Quickstart</h2>
+      <pre>git clone https://github.com/Rishe17/autonomous_agent_rag_engine.git
+cd autonomous_agent_rag_engine
+pip install -r requirements.txt
+
+# Offline-capable end-to-end self-correction demo
+python demo.py
+
+# FastAPI server (Swagger UI at http://localhost:8000/docs)
+uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload</pre>
+    </section>
+
+    <footer>
+      <span>Built by <a href="https://github.com/Rishe17">Gurbashish Sena Nayak</a> · MIT License</span>
+      <span>Static documentation site · No live LLM server attached</span>
+    </footer>
+  </div>
+  <script>mermaid.initialize({ startOnLoad: true, theme: "dark" });</script>
+</body>
+</html>
