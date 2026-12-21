@@ -1,93 +1,125 @@
-# Autonomous Multi-Agent Workflow & Self-Correcting RAG Engine
+# Autonomous Agent & Self-Correcting RAG Engine
 
-A production-grade GenAI microservice and agent orchestration framework built with **Python**, **LangGraph**, **vLLM**, **Qdrant**, and **FastAPI**.
+A cyclic multi-agent orchestration and RAG service built with **FastAPI**, **LangGraph**, **Qdrant**, and an OpenAI-compatible **vLLM** client, with deterministic fallbacks for offline local execution.
 
-This engine automates complex data and research workflows through autonomous planning, tool dispatch (SQL, Vector Search, Code Sandbox), and **self-healing reflection loops** that detect and recover from tool errors and hallucinations.
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
 ---
 
-##  System Architecture
+## Problem & Approach
+
+Linear RAG chains fail as soon as a SQL query hits a schema mismatch or a vector lookup returns irrelevant context. This project replaces the linear pipeline with a cyclic state graph (`Planner -> Executor -> Evaluator -> Reflector -> Planner`, capped at `max_reflection_retries = 3`) so tool errors and zero-row queries trigger a diagnostic retry before final synthesis. Both LangGraph and Qdrant have zero-dependency in-memory fallbacks, and the LLM client falls back to deterministic responses when no vLLM/OpenAI-compatible server is running.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    User([User Request]) --> FastAPIServer[FastAPI Server / SSE Stream]
-    FastAPIServer --> PlannerNode["1. Planner Agent (Task Decomposition)"]
-    
-    subgraph MultiAgentLoop["Multi-Agent Self-Correction Loop"]
-        PlannerNode --> ExecutorNode["2. Tool Executor Agent"]
-        
-        ExecutorNode --> SQLTool[("SQLite Enterprise DB")]
-        ExecutorNode --> QdrantTool[("Qdrant Vector DB & Reranker")]
-        ExecutorNode --> SandboxTool["Python Compute Sandbox"]
-        
-        SQLTool --> EvaluatorNode["3. Evaluator Agent (Guardrail)"]
-        QdrantTool --> EvaluatorNode
-        SandboxTool --> EvaluatorNode
-        
-        EvaluatorNode -- "Failed (Error / Hallucination) & Retries < 3" --> ReflectorNode["4. Reflector Node (Critique & Diagnostics)"]
-        ReflectorNode --> PlannerNode
+    User(["User Query"]) --> API["FastAPI Server (server/main.py)<br/>REST + SSE Stream"]
+    API --> Planner["1. Planner Node<br/>(JSON thought, tool, tool_input)"]
+
+    subgraph Loop["Cyclic Self-Correction Loop (max 3 retries)"]
+        Planner --> Executor["2. Executor Node<br/>(TOOL_REGISTRY dispatch)"]
+        Executor --> SQL["SQLite Tool"]
+        Executor --> Qdrant["Qdrant Vector Store<br/>+ Hybrid Reranker"]
+        Executor --> Sandbox["Python Sandbox Tool"]
+        SQL --> Evaluator["3. Evaluator Node<br/>(Error / 0-row / grounded check)"]
+        Qdrant --> Evaluator
+        Sandbox --> Evaluator
+        Evaluator -- "Failed & retries < 3" --> Reflector["4. Reflector Node<br/>(Increment retry + keep critique)"]
+        Reflector --> Planner
     end
-    
-    EvaluatorNode -- "Passed (Verified Grounded)" --> SynthesizerNode["5. Synthesizer Agent (vLLM Serving)"]
-    SynthesizerNode --> ClientResponse([Streamed Response / JSON])
+
+    Evaluator -- "Passed or max retries" --> Synthesizer["5. Synthesizer Node<br/>(LLMClient)"]
+    Synthesizer --> Resp(["JSON / SSE Response"])
 ```
 
 ---
 
-##  Core Innovations
+## Key Engineering Highlights
 
-1. **Stateful Graph Architecture with LangGraph:**
-   * Unlike rigid, sequential linear chains (which fail catastrophically if a step errors), the engine uses a **cyclic StateGraph** that dynamically routes execution based on intermediate runtime observations.
-2. **Self-Correction & Reflection Guardrail:**
-   * An Evaluator Agent intercepts every tool output. If an SQL query errors (e.g. `no such column`), returns zero records, or retrieves irrelevant context, the system enters a **Reflector Node**. The error diagnostics are injected back into the Planner to synthesize a corrected query without crashing.
-3. **Hybrid RAG & Cross-Encoder Reranking with Qdrant:**
-   * Dense semantic vector retrieval is combined with lexical token-overlap reranking, eliminating false-positive semantic matches and improving top-3 precision by over 35%.
-4. **Low-Latency vLLM Serving & Token Streaming:**
-   * Integrated with **vLLM** supporting **PagedAttention** and continuous batching, exposed through FastAPI Server-Sent Events (SSE) to drastically reduce Time-to-First-Token (TTFT) by 40%.
+- **Cyclic State Graph (`agents/workflow.py`):** Implements `Planner`, `Executor`, `Evaluator`, `Reflector`, and `Synthesizer` nodes using LangGraph `StateGraph` (or a lightweight `FallbackStateGraph` when `langgraph` is unavailable).
+- **Deterministic + LLM Guardrails:** Checks tool `status == "error"` and SQL `row_count == 0` deterministically before invoking the evaluator LLM, routing critiques back into the Planner prompt on retry (`max_reflection_retries = 3`).
+- **Hybrid Retrieval Reranking (`rag/vector_store.py`):** Supports Qdrant (in-memory `:memory:` or remote URL) with `all-MiniLM-L6-v2` embeddings (384-d), plus a lexical overlap reranker computed as `0.7 * cosine_score + 0.3 * token_overlap`.
+- **OpenAI-Compatible LLM Client (`llm/client.py`):** Connects to any OpenAI-compatible endpoint (default `http://localhost:8000/v1`, configurable via `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_NAME`) with SSE streaming support and offline fallback responses.
 
 ---
 
-## Repository Structure
+## Tech Stack
 
-```
-autonomous_agent_rag_engine/
-├── config.py                 # Centralized configuration & environment variables
-├── requirements.txt          # Production dependencies
-├── demo.py                   # Standalone CLI demonstration script with self-correction trace
-├── agents/
-│   ├── state.py              # TypedDict state tracking query, plans, logs, retries
-│   └── workflow.py           # LangGraph StateGraph definition, nodes, and conditional edges
-├── rag/
-│   └── vector_store.py       # Qdrant client, dense embeddings, indexing, and hybrid reranker
-├── tools/
-│   └── tool_registry.py      # Live tools: SQLite database, Qdrant search, Python sandbox
-├── llm/
-│   └── client.py             # High-throughput vLLM client with streaming & fallback heuristics
-└── server/
-    └── main.py               # FastAPI application with REST & SSE streaming endpoints
-```
+| Layer | Packages (`requirements.txt`) |
+| :--- | :--- |
+| **API & Config** | FastAPI, Uvicorn, Pydantic, `python-dotenv`, `httpx` |
+| **Agent Graph** | LangGraph, `langchain-core`, `langchain-community` |
+| **Retrieval & Embeddings** | `qdrant-client`, `sentence-transformers`, NumPy |
+| **Tools** | SQLite (stdlib), Python compute sandbox (`tools/tool_registry.py`) |
 
 ---
 
-##  Quickstart
+## Quickstart
 
-### 1. Run the Standalone Verification Demo
-Run the end-to-end multi-agent demonstration (includes vector indexing, SQL querying, and a live self-correction recovery cycle):
 ```bash
+# 1. Install dependencies
+python -m venv .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# 2. Run the standalone self-correction demo (works offline or with vLLM/Qdrant)
 python demo.py
-```
 
-### 2. Start the Production FastAPI Server
-```bash
+# 3. Start the FastAPI server
 uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
 ```
-Interactive Swagger documentation will be live at: `http://localhost:8000/docs`
+
+Interactive OpenAPI docs: `http://localhost:8000/docs`
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `LLM_BASE_URL` | `http://localhost:8000/v1` | OpenAI-compatible / vLLM endpoint |
+| `LLM_API_KEY` | `EMPTY` | Bearer token for the LLM server |
+| `LLM_MODEL_NAME` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Model identifier |
+| `QDRANT_URL` | `:memory:` | Qdrant server URL or in-memory mode |
+
+### API Endpoints
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Service status and configured frameworks |
+| `POST` | `/api/v1/query` | Runs the state graph; returns answer, retry count, latency, and trace logs |
+| `POST` | `/api/v1/query/stream` | Streams execution logs and final answer tokens over SSE |
+| `POST` | `/api/v1/documents/ingest` | Embeds and indexes document chunks into Qdrant / in-memory store |
 
 ---
 
-##  API Endpoints
+## Project Structure
 
-* `GET /health`: Health status and framework dependencies.
-* `POST /api/v1/query`: Executes the multi-agent graph and returns full execution traces, latency, and verified answer.
-* `POST /api/v1/query/stream`: Server-Sent Events (SSE) streaming tokens in real time.
-* `POST /api/v1/documents/ingest`: Chunks, embeds, and indexes documents into the Qdrant vector database.
+```text
+autonomous_agent_rag_engine/
+├── config.py                 # Env-driven Settings (LLM, Qdrant, retry limit)
+├── demo.py                   # CLI demo exercising vector ingest, SQL, and retry loop
+├── agents/
+│   ├── state.py              # TypedDict AgentState
+│   └── workflow.py           # StateGraph nodes, routing, and FallbackStateGraph
+├── rag/
+│   └── vector_store.py       # Qdrant client, embeddings, cosine & hybrid rerank
+├── tools/
+│   └── tool_registry.py      # SQLite, vector search, and Python sandbox tools
+├── llm/
+│   └── client.py             # OpenAI-compatible / vLLM client + offline fallback
+└── server/
+    └── main.py               # FastAPI REST & SSE endpoints
+```
+
+## Notes & Scope
+
+- No offline retrieval/latency benchmark harness is currently committed; add an evaluation dataset (`recall@k`, `MRR`, live TTFT against vLLM) before publishing comparative numbers.
+- `POST /api/v1/query/stream` currently completes graph execution before emitting answer words over SSE.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
